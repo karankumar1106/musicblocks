@@ -42,6 +42,13 @@ describe("MeterBlocksAPI", () => {
         expect(meterBlocksAPI.runCommand).toHaveBeenCalledWith("setMeter", [4, 4, 1]);
     });
 
+    test("setGradualBPM calls runCommand with validated arguments", () => {
+        JSInterface.validateArgs.mockReturnValue([60, 1 / 4, 2]);
+        meterBlocksAPI.setGradualBPM(60, 1 / 4, 2);
+        expect(JSInterface.validateArgs).toHaveBeenCalledWith("setGradualBPM", [60, 1 / 4, 2]);
+        expect(meterBlocksAPI.runCommand).toHaveBeenCalledWith("setGradualBPM", [60, 1 / 4, 2, 1]);
+    });
+
     test("setBPM calls runCommand with validated arguments", () => {
         JSInterface.validateArgs.mockReturnValue([120, 4]);
         meterBlocksAPI.setBPM(120, 4);

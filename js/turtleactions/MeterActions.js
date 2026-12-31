@@ -80,6 +80,43 @@ function setupMeterActions(activity) {
         }
     }
 
+    /**
+     * Converts a tempo to quarter notes per minute, kept between 30 and 1000.
+     *
+     * @param {Number} bpm - beats per minute
+     * @param {Number} beatValue - note value of the beat
+     * @param {Number} [blk] - corresponding Block index in blocks.blockList
+     * @returns {Number|null} null if either value cannot be used
+     */
+    function _quarterBPM(bpm, beatValue, blk) {
+        // Guard: reject non-finite and non-positive BPM values before any
+        // arithmetic. A NaN or zero _bpm would cause every subsequent
+        // setTimeout delay to be NaN or 0 ms, hanging the audio scheduler
+        // silently. Negative values produce a negative delay with the same
+        // effect. Infinity would set an impossibly fast tempo.
+        if (!Number.isFinite(bpm) || bpm <= 0) {
+            activity.errorMsg(_("BPM must be a positive number."), blk);
+            return null;
+        }
+
+        if (!Number.isFinite(beatValue) || beatValue <= 0) {
+            activity.errorMsg(_("Beat value must be a positive number."), blk);
+            return null;
+        }
+
+        const _bpm = (bpm * beatValue) / 0.25;
+
+        if (_bpm < 30) {
+            _showBpmLimitError(beatValue, 30, false, blk);
+            return 30;
+        }
+        if (_bpm > 1000) {
+            _showBpmLimitError(beatValue, 1000, true, blk);
+            return 1000;
+        }
+        return _bpm;
+    }
+
     // 2^31 - 1: the largest delay setTimeout/setInterval accept without overflowing
     // the signed 32-bit timer value, which would fire immediately in the browser.
     const MAX_TIMER_DELAY_MS = 2147483647;
@@ -342,36 +379,56 @@ function setupMeterActions(activity) {
         }
 
         static setBPM(bpm, beatValue, turtle, blk) {
-            // Guard: reject non-finite and non-positive BPM values before any
-            // arithmetic. A NaN or zero _bpm would cause every subsequent
-            // setTimeout delay to be NaN or 0 ms, hanging the audio scheduler
-            // silently. Negative values produce a negative delay with the same
-            // effect. Infinity would set an impossibly fast tempo.
-            if (!Number.isFinite(bpm) || bpm <= 0) {
-                activity.errorMsg(_("BPM must be a positive number."), blk);
-                return null;
-            }
-
-            if (!Number.isFinite(beatValue) || beatValue <= 0) {
-                activity.errorMsg(_("Beat value must be a positive number."), blk);
-                return null;
-            }
-
-            let _bpm = (bpm * beatValue) / 0.25;
-
-            if (_bpm < 30) {
-                _showBpmLimitError(beatValue, 30, false, blk);
-                _bpm = 30;
-            } else if (_bpm > 1000) {
-                _showBpmLimitError(beatValue, 1000, true, blk);
-                _bpm = 1000;
-            }
+            const _bpm = _quarterBPM(bpm, beatValue, blk);
+            if (_bpm === null) return null;
 
             const tur = activity.turtles.ithTurtle(turtle);
             tur.singer.bpm.push(_bpm);
             _syncBeatInterval(tur);
             // The tempo in use, counted in the given beat value, for the notation.
             return (_bpm * 0.25) / beatValue;
+        }
+
+        /**
+         * Changes the tempo little by little, from the current tempo to a new one, while the
+         * next notes play. The new tempo then stays until another block sets the tempo.
+         *
+         * @param {Number} bpm - the tempo to reach, in beats per minute
+         * @param {Number} beatValue - note value of the beat
+         * @param {Number} noteValue - how long the change takes, in whole notes
+         * @param {Number} turtle - Turtle index in turtles.turtleList
+         * @param {Number} [blk] - corresponding Block index in blocks.blockList
+         * @returns {void}
+         */
+        static setGradualBPM(bpm, beatValue, noteValue, turtle, blk) {
+            const to = _quarterBPM(bpm, beatValue, blk);
+            if (to === null) return;
+
+            if (!Number.isFinite(noteValue) || noteValue <= 0) {
+                activity.errorMsg(_("Note value must be a positive number."), blk);
+                return;
+            }
+
+            const tur = activity.turtles.ithTurtle(turtle);
+            // A run that only counts notes comes back to where it started, before the change.
+            if (tur.singer.justCounting.length > 0) return;
+
+            const from = Singer.MeterActions.getBPM(turtle);
+            tur.singer.bpm.push(from);
+            tur.singer.gradualTempo = {
+                from,
+                to,
+                start: tur.singer.notesPlayed[0] / tur.singer.notesPlayed[1],
+                length: noteValue,
+                bpm: from, // the tempo it last put on the bpm stack
+                depth: tur.singer.bpm.length, // the size of the stack when it is on top
+                beatValue,
+                notated: to === from // whether the tempo it reaches is in the notation
+            };
+
+            if (to !== from) {
+                activity.logo.notation.notationMarkup(turtle, to > from ? "accel." : "rit.");
+            }
         }
 
         static setMasterBPM(bpm, beatValue, blk) {
@@ -580,7 +637,13 @@ function setupMeterActions(activity) {
             const tur = activity.turtles.ithTurtle(turtle);
 
             if (tur.singer.bpm.length > 0) {
-                return last(tur.singer.bpm);
+                // The stack holds the tempo at the start of the last note played.
+                const gradualTempo = tur.singer.gradualTempo
+                    ? Singer.activeGradualTempo(tur.singer)
+                    : null;
+                return gradualTempo === null
+                    ? last(tur.singer.bpm)
+                    : Singer.gradualTempoBPM(tur.singer, gradualTempo);
             } else {
                 return Singer.masterBPM;
             }

@@ -161,6 +161,7 @@ class JSInterface {
         // Meter blocks
         meter: "setMeter",
         setbpm3: "setBPM",
+        gradualtempo: "setGradualBPM",
         setmasterbpm2: "setMasterBPM",
         everybeatdo: "onEveryNoteDo",
         everybeatdonew: "onEveryBeatDo",

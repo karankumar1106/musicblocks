@@ -37,6 +37,11 @@ class MeterBlocksAPI {
         return this.runCommand("setBPM", [args[0], args[1], this.turIndex]);
     }
 
+    setGradualBPM(bpm, beatValue, noteValue) {
+        const args = JSInterface.validateArgs("setGradualBPM", [bpm, beatValue, noteValue]);
+        return this.runCommand("setGradualBPM", [args[0], args[1], args[2], this.turIndex]);
+    }
+
     setMasterBPM(bpm, beatValue) {
         const args = JSInterface.validateArgs("setMasterBPM", [bpm, beatValue]);
         return this.runCommand("setMasterBPM", [args[0], args[1]]);

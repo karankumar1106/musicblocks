@@ -1202,6 +1202,79 @@ function setupMeterBlocks(activity) {
     }
 
     /**
+     * Represents a block that changes the tempo little by little.
+     * @class
+     * @extends FlowBlock
+     */
+    class GradualTempoBlock extends FlowBlock {
+        /**
+         * Constructs a GradualTempoBlock instance.
+         * @constructor
+         */
+        constructor() {
+            //.TRANS: speed up or slow down little by little until a new tempo is reached
+            super("gradualtempo", _("change tempo to"));
+
+            // Set palette, piemenuValuesC1, and activity for the block
+            this.setPalette("meter", activity);
+            this.piemenuValuesC1 = [
+                42, 46, 50, 54, 58, 63, 69, 76, 84, 90, 96, 104, 112, 120, 132, 144, 160, 176, 192,
+                208
+            ];
+
+            // Set help string for the block
+            this.setHelpString([
+                _(
+                    "The Change tempo to block speeds up or slows down the notes that follow it, little by little, until they reach a new tempo."
+                ) +
+                    " " +
+                    _(
+                        "The last input is how long the change takes. For example, 1 is one whole note."
+                    ),
+                "documentation",
+                ""
+            ]);
+
+            // Form block with args type
+            this.formBlock({
+                args: 3,
+                defaults: [60, 1 / 4, 1],
+                //.TRANS: how many whole notes a tempo change lasts
+                argLabels: [_("bpm"), _("beat value"), _("over")]
+            });
+
+            // Make a macro with gradualtempo block
+            this.makeMacro((x, y) => [
+                [0, "gradualtempo", x, y, [null, 1, 2, 7, 8]],
+                [1, ["number", { value: 60 }], 0, 0, [0]],
+                [2, "hspace", 0, 0, [0, 3]],
+                [3, "hspace", 0, 0, [2, 4]],
+                [4, "divide", 0, 0, [3, 5, 6]],
+                [5, ["number", { value: 1 }], 0, 0, [4]],
+                [6, ["number", { value: 4 }], 0, 0, [4]],
+                [7, ["number", { value: 1 }], 0, 0, [0]],
+                [8, "hidden", 0, 0, [0, null]]
+            ]);
+        }
+
+        /**
+         * Executes the flow of the block.
+         * @param {Array} args - The arguments for the block.
+         * @param {Logo} logo - The logo object.
+         * @param {number} turtle - The turtle identifier.
+         * @param {string} blk - The block identifier.
+         */
+        flow(args, logo, turtle, blk) {
+            if (args.length !== 3 || args.some(arg => arg === null || arg === undefined)) {
+                activity.errorMsg(NOINPUTERRORMSG, blk);
+                return;
+            }
+
+            Singer.MeterActions.setGradualBPM(args[0], args[1], args[2], turtle, blk);
+        }
+    }
+
+    /**
      * Represents a block that sets the beats per minute with flow clamp.
      * @class
      * @extends FlowClampBlock
@@ -1532,6 +1605,7 @@ function setupMeterBlocks(activity) {
     new EveryBeatDoBlock().setup(activity);
     new SetMasterBPM2Block().setup(activity);
     new SetMasterBPMBlock().setup(activity);
+    new GradualTempoBlock().setup(activity);
     new SetBPM3Block().setup(activity);
     new SetBPM2Block().setup(activity);
     new SetBPMBlock().setup(activity);

@@ -408,6 +408,8 @@ class Singer {
 
         // Parameters used by the note block
         this.bpm = [];
+        // The gradual tempo change under way, if any (see MeterActions.setGradualBPM)
+        this.gradualTempo = null;
         this.previousTurtleTime = 0;
         this.turtleTime = 0;
         this.activeNoteEndAt = 0;
@@ -623,6 +625,97 @@ class Singer {
     static masterVolume = [typeof DEFAULTVOLUME !== "undefined" ? DEFAULTVOLUME : 50];
 
     // ========= Utilities ====================================================
+
+    /**
+     * Finds the gradual tempo change that sets the tempo now. It owns one entry of the bpm
+     * stack: a tempo pushed after it takes over from it, until a clamp pops that tempo again.
+     *
+     * @static
+     * @param {Object} singer
+     * @returns {Object|null} singer.gradualTempo, or null if something else sets the tempo
+     */
+    static activeGradualTempo(singer) {
+        const change = singer.gradualTempo;
+        if (!change) return null;
+
+        // Its entry was popped, or given another tempo (e.g. by the Tempo widget).
+        if (singer.bpm.length < change.depth || singer.bpm[change.depth - 1] !== change.bpm) {
+            singer.gradualTempo = null;
+            return null;
+        }
+        return singer.bpm.length === change.depth ? change : null;
+    }
+
+    /**
+     * Returns the tempo a gradual tempo change has reached.
+     *
+     * @static
+     * @param {Object} singer
+     * @param {Object} change - from activeGradualTempo
+     * @param {Number} [offset] - whole notes after the notes already played
+     * @returns {Number} quarter notes per minute
+     */
+    static gradualTempoBPM(singer, change, offset = 0) {
+        const position = singer.notesPlayed[0] / singer.notesPlayed[1] + offset;
+        const progress = Math.min(Math.max((position - change.start) / change.length, 0), 1);
+        // Note values such as 1/3 do not add up exactly.
+        if (progress > 1 - 1e-9) return change.to;
+        return change.from + (change.to - change.from) * progress;
+    }
+
+    /**
+     * Returns the seconds a whole note would last at the average speed of a stretch of a
+     * gradual tempo change. The tempo is linear in the score, so the time is its integral:
+     * notes of any length that cover the same stretch take the same time.
+     *
+     * @static
+     * @param {Object} singer
+     * @param {Object} change - from activeGradualTempo
+     * @param {Number} offset - whole notes from the notes already played to the stretch
+     * @param {Number} length - whole notes in the stretch, or 0 for the speed at its start
+     * @returns {Number}
+     */
+    static gradualTempoFactor(singer, change, offset, length) {
+        const startBPM = Singer.gradualTempoBPM(singer, change, offset);
+        if (!(length > 0) || !Number.isFinite(length)) return TONEBPM / startBPM;
+
+        const position = singer.notesPlayed[0] / singer.notesPlayed[1] + offset;
+        const changing = Math.min(Math.max(change.start + change.length - position, 0), length);
+        const endBPM = Singer.gradualTempoBPM(singer, change, offset + changing);
+        const difference = endBPM - startBPM;
+        // Too small a difference would divide by almost zero.
+        const averageInverse =
+            Math.abs(difference) < startBPM * 1e-6
+                ? 1 / startBPM
+                : Math.log(endBPM / startBPM) / difference;
+
+        return (TONEBPM * (changing * averageInverse + (length - changing) / change.to)) / length;
+    }
+
+    /**
+     * Returns how far into the score a gradual tempo change gets in a number of seconds.
+     *
+     * @static
+     * @param {Object} singer
+     * @param {Object} change - from activeGradualTempo
+     * @param {Number} seconds - from the end of the notes already played
+     * @returns {Number} whole notes
+     */
+    static gradualTempoOffset(singer, change, seconds) {
+        const position = singer.notesPlayed[0] / singer.notesPlayed[1];
+        const remaining = Math.max(change.start + change.length - position, 0);
+        const remainingSeconds =
+            Singer.gradualTempoFactor(singer, change, 0, remaining) * remaining;
+        if (seconds >= remainingSeconds) {
+            return remaining + ((seconds - remainingSeconds) * change.to) / TONEBPM;
+        }
+
+        const startBPM = Singer.gradualTempoBPM(singer, change);
+        const slope = (change.to - change.from) / change.length;
+        return slope === 0
+            ? (seconds * startBPM) / TONEBPM
+            : (startBPM / slope) * Math.expm1((slope * seconds) / TONEBPM);
+    }
 
     /**
      * Shifts pitches by n steps relative to the provided scale.
@@ -2354,6 +2447,40 @@ class Singer {
         );
         let bpmFactor = savedBpmFactor ?? TONEBPM / bpmValue;
 
+        const gradualTempo = Singer.activeGradualTempo(tur.singer);
+        if (gradualTempo !== null && savedBpmFactor === undefined) {
+            // Notes inside a Note play before it is counted, so add the ones already played.
+            const depth = tur.singer.inNoteBlock.length - 1;
+            let offset = 0;
+            if (depth > 0) {
+                const seconds = tur.singer.nestedNoteTime
+                    .slice(1, depth + 1)
+                    .reduce((sum, time) => sum + (time ?? 0), 0);
+                offset = Singer.gradualTempoOffset(tur.singer, gradualTempo, seconds);
+                if (tur.singer.tie && tur.singer.tieCarryOver > 0) {
+                    offset += 1 / tur.singer.tieCarryOver;
+                }
+            }
+            // A Milliseconds block lasts the same time at any tempo.
+            const length = isOsc ? 0 : 1 / noteValue;
+            bpmFactor = Singer.gradualTempoFactor(tur.singer, gradualTempo, offset, length);
+
+            // A run that only counts notes comes back to where it started.
+            if (tur.singer.justCounting.length === 0) {
+                gradualTempo.bpm = Singer.gradualTempoBPM(tur.singer, gradualTempo);
+                tur.singer.bpm[gradualTempo.depth - 1] = gradualTempo.bpm;
+
+                if (!gradualTempo.notated && gradualTempo.bpm === gradualTempo.to) {
+                    gradualTempo.notated = true;
+                    activity.logo.notation.notationTempo(
+                        turtle,
+                        (gradualTempo.to * 0.25) / gradualTempo.beatValue,
+                        gradualTempo.beatValue
+                    );
+                }
+            }
+        }
+
         let noteBeatValue = isOsc
             ? noteValue === 0
                 ? 0
@@ -2966,6 +3093,23 @@ class Singer {
                         }
                         tur.singer.swingCarryOver = 0;
                     }
+
+                    // Swing moves where the second note starts, so the tempo it covers moves too.
+                    if (
+                        gradualTempo !== null &&
+                        savedBpmFactor === undefined &&
+                        !tur.singer.tie &&
+                        !isOsc &&
+                        tur.singer.inNoteBlock.length === 1 &&
+                        noteBeatValue > 0
+                    ) {
+                        bpmFactor = Singer.gradualTempoFactor(
+                            tur.singer,
+                            gradualTempo,
+                            tur.singer.swingCarryOver === 0 ? 1 / swingValue : 0,
+                            1 / noteBeatValue
+                        );
+                    }
                 }
             }
 
@@ -3413,7 +3557,11 @@ class Singer {
                                             drums,
                                             noteValue,
                                             turtle,
-                                            bpmValue || 90,
+                                            // The tempo that gives the note the time it lasts
+                                            // here, without floating-point noise.
+                                            gradualTempo === null
+                                                ? bpmValue || 90
+                                                : Math.round((TONEBPM / bpmFactor) * 1e6) / 1e6,
                                             last(tur.singer.instrumentNames),
                                             [
                                                 tur.singer.beatsPerMeasure,

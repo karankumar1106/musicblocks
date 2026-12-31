@@ -852,6 +852,37 @@ window.ast2blocklist_config = {
             default_vspaces: { body: 2 }
         },
         {
+            name: "gradualtempo",
+            comment: "Change tempo to block from the meter palette",
+            arguments: [
+                { type: "NumberExpression" },
+                { type: "NumberExpression" },
+                { type: "NumberExpression" }
+            ],
+            ast: {
+                identifiers: [
+                    { property: "type", value: "ExpressionStatement" },
+                    { property: "expression.type", value: "AwaitExpression" },
+                    { property: "expression.argument.type", value: "CallExpression" },
+                    { property: "expression.argument.callee.type", value: "MemberExpression" },
+                    { property: "expression.argument.callee.property.name", value: "setGradualBPM" }
+                ],
+                argument_properties: [
+                    "expression.argument.arguments[0]",
+                    "expression.argument.arguments[1]",
+                    "expression.argument.arguments[2]"
+                ]
+            },
+            blocklist_connections: [
+                "parent_or_previous_sibling",
+                "argument",
+                "argument",
+                "argument",
+                "next_sibling"
+            ],
+            default_vspaces: { body: 3 }
+        },
+        {
             name: "setmasterbpm2",
             comment: "Set master BPM block from the meter palette",
             arguments: [{ type: "NumberExpression" }, { type: "NumberExpression" }],

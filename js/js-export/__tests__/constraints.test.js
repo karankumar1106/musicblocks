@@ -121,6 +121,7 @@ describe("JSInterface._methodArgConstraints", () => {
         ["setBPM", [240, 0.25]],
         ["setBPM", [30, 0.25]],
         ["setBPM", [92.5, 0.25]],
+        ["setGradualBPM", [92.5, 0.25, 1.5]],
         ["setMasterBPM", [92.5, 0.25]],
         ["setMasterBPM", [480, 0.125]],
         ["setMasterBPM", [60, 16]],

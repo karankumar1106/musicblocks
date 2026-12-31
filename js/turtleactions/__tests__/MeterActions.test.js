@@ -1063,6 +1063,51 @@ describe("setupMeterActions", () => {
         expect(result).toBe(expected);
     });
 
+    describe("setGradualBPM", () => {
+        beforeEach(() => {
+            targetTurtle.singer.justCounting = [];
+            targetTurtle.singer.bpm = [90];
+            activity.logo.notation.notationMarkup = jest.fn();
+        });
+
+        it("starts a change from the current tempo", () => {
+            targetTurtle.singer.notesPlayed = [3, 4];
+            Singer.MeterActions.setGradualBPM(60, 1 / 2, 2, 0, 1);
+            expect(targetTurtle.singer.bpm).toEqual([90, 90]);
+            expect(targetTurtle.singer.gradualTempo).toMatchObject({
+                from: 90,
+                to: 120,
+                start: 0.75,
+                length: 2
+            });
+            expect(activity.logo.notation.notationMarkup).toHaveBeenCalledWith(0, "accel.");
+            expect(activity.errorMsg).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            [0, 1 / 4, 1, "BPM must be a positive number."],
+            [NaN, 1 / 4, 1, "BPM must be a positive number."],
+            [60, 0, 1, "Beat value must be a positive number."],
+            [60, 1 / 4, 0, "Note value must be a positive number."],
+            [60, 1 / 4, -1, "Note value must be a positive number."],
+            [60, 1 / 4, "1", "Note value must be a positive number."]
+        ])("rejects bpm %p, beat value %p, note value %p", (bpm, beat, length, message) => {
+            Singer.MeterActions.setGradualBPM(bpm, beat, length, 0, 1);
+            expect(activity.errorMsg).toHaveBeenCalledWith(message, 1);
+            expect(targetTurtle.singer.bpm).toEqual([90]);
+            expect(targetTurtle.singer.gradualTempo).toBeUndefined();
+        });
+
+        it.each([
+            [5, 30],
+            [5000, 1000]
+        ])("limits a tempo of %i to %i, as setBPM does", (bpm, limit) => {
+            Singer.MeterActions.setGradualBPM(bpm, 1 / 4, 1, 0, 1);
+            expect(targetTurtle.singer.gradualTempo.to).toBe(limit);
+            expect(activity.errorMsg).toHaveBeenCalledTimes(1);
+        });
+    });
+
     it("should return the correct beat factor", () => {
         targetTurtle.singer.noteValuePerBeat = 0.25;
         const factor = Singer.MeterActions.getBeatFactor(0);

@@ -168,6 +168,38 @@ describe("setupRhythmBlockPaletteBlocks", () => {
         setupRhythmActions(activity);
     });
 
+    describe("during a gradual tempo change", () => {
+        // Stands in for Singer: every whole note takes a second longer than the one before.
+        const seconds = wholeNotes => wholeNotes + (wholeNotes * wholeNotes) / 2;
+
+        beforeEach(() => {
+            Singer.activeGradualTempo = singer => singer.gradualTempo;
+            Singer.gradualTempoFactor = (singer, change, offset, length) =>
+                length === 0 ? 1 : seconds(length) / length;
+            activity.turtles.ithTurtle(turtleIndex).singer.gradualTempo = {};
+            logo._timerManager.setGuardedTimeout.mockClear();
+        });
+
+        afterEach(() => {
+            delete Singer.activeGradualTempo;
+            delete Singer.gradualTempoFactor;
+        });
+
+        it.each([
+            ["rhythm2", [3, 1 / 2], 1 / 2],
+            ["stuplet", [3, 1 / 2], 1 / 6]
+        ])("%s starts each note when the changing tempo reaches it", (name, args, noteLength) => {
+            activity.blocks.blockList.blk = { name, connections: [] };
+            DummyFlowBlock.createdBlocks[name].flow(args, logo, turtleIndex, "blk");
+
+            const starts = logo._timerManager.setGuardedTimeout.mock.calls.map(call => call[1]);
+            expect(starts).toHaveLength(3);
+            starts.forEach((ms, i) => expect(ms).toBeCloseTo(seconds(i * noteLength) * 1000));
+            const { doWait } = activity.turtles.ithTurtle(turtleIndex);
+            expect(doWait.mock.lastCall[0]).toBeCloseTo(seconds(2 * noteLength));
+        });
+    });
+
     describe("RhythmBlock", () => {
         it("should call errorMsg and use defaults if arguments are invalid", () => {
             const rhythmBlock = DummyFlowBlock.createdBlocks["rhythm"];

@@ -2257,6 +2257,27 @@ describe("AST2BlockList Class", () => {
         expect(blockList).toEqual(expectedBlockList);
     });
 
+    test("should generate the gradual tempo block", () => {
+        const code = `
+        new Mouse(async mouse => {
+            await mouse.setGradualBPM(60, 1 / 4, 2);
+            return mouse.ENDMOUSE;
+        });
+        MusicBlocks.run();`;
+
+        const AST = acorn.parse(code, { ecmaVersion: 2020 });
+        expect(AST2BlockList.toBlockList(AST, config)).toEqual([
+            [0, "start", 200, 200, [null, 1, null]],
+            [1, "gradualtempo", 0, 0, [0, 2, 3, 6, 7]],
+            [2, ["number", { value: 60 }], 0, 0, [1]],
+            [3, "divide", 0, 0, [1, 4, 5]],
+            [4, ["number", { value: 1 }], 0, 0, [3]],
+            [5, ["number", { value: 4 }], 0, 0, [3]],
+            [6, ["number", { value: 2 }], 0, 0, [1]],
+            [7, "vspace", 0, 0, [1, null]]
+        ]);
+    });
+
     // Test all Meter Blocks.
     test("should generate correct blockList for all meter blocks", () => {
         const code = `

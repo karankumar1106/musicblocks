@@ -504,6 +504,18 @@ describe("MeterBlocks setup", () => {
         expect(logo.tempo.BPMs).toEqual([30, 1000, 120]);
     });
 
+    it("changes the tempo gradually with the three inputs", () => {
+        const block = getBlock("gradualtempo");
+        Singer.MeterActions.setGradualBPM = jest.fn();
+        block.flow([60, 0.25, 2], logo, 1, "ramp");
+        expect(Singer.MeterActions.setGradualBPM).toHaveBeenCalledWith(60, 0.25, 2, 1, "ramp");
+
+        Singer.MeterActions.setGradualBPM.mockClear();
+        block.flow([60, null, 2], logo, 1, "ramp");
+        expect(activity.errorMsg).toHaveBeenCalledWith(NOINPUTERRORMSG, "ramp");
+        expect(Singer.MeterActions.setGradualBPM).not.toHaveBeenCalled();
+    });
+
     it("sets per-turtle BPM values and tempo metadata", () => {
         const block = getBlock("setbpm3");
         activity.blocks.blockList.bpm3 = { connections: [null, "text"] };

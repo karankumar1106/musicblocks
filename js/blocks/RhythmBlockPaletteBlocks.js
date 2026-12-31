@@ -86,6 +86,20 @@ function setupRhythmBlockPaletteBlocks(activity) {
     };
 
     /**
+     * Returns when a note later in a block starts, following a gradual tempo change.
+     * @param {object} tur - The turtle instance.
+     * @param {number} wholeNotes - The whole notes in the block before that note.
+     * @param {number} steadySeconds - When it starts at a steady tempo.
+     * @returns {number} Seconds from the start of the block.
+     */
+    const noteStartSeconds = (tur, wholeNotes, steadySeconds) => {
+        const change = tur.singer.gradualTempo ? Singer.activeGradualTempo(tur.singer) : null;
+        return change === null
+            ? steadySeconds
+            : Singer.gradualTempoFactor(tur.singer, change, 0, wholeNotes) * wholeNotes;
+    };
+
+    /**
      * Cleans up note-block state once a scheduled rhythm sequence completes.
      * @param {object} tur - The turtle instance.
      * @param {number|string} blk - The block ID.
@@ -320,12 +334,14 @@ function setupRhythmBlockPaletteBlocks(activity) {
                         blk,
                         turtle,
                         __callback,
-                        i * beatValue * 1000
+                        noteStartSeconds(tur, i / noteBeatValue, i * beatValue) * 1000
                     );
                 }
 
                 if (!tur.singer.suppressOutput) {
-                    tur.doWait((arg0 - 1) * beatValue);
+                    tur.doWait(
+                        noteStartSeconds(tur, (arg0 - 1) / noteBeatValue, (arg0 - 1) * beatValue)
+                    );
                 }
             }
         }
@@ -979,6 +995,7 @@ function setupRhythmBlockPaletteBlocks(activity) {
 
                         let timeout = 0;
                         let totalBeats = 0;
+                        let wholeNotes = 0;
                         let beatValue;
                         let __callback = null;
                         for (let i = 0; i < beatValues.length; i++) {
@@ -998,15 +1015,22 @@ function setupRhythmBlockPaletteBlocks(activity) {
                                 blk,
                                 turtle,
                                 __callback,
-                                timeout
+                                noteStartSeconds(tur, wholeNotes, timeout / 1000) * 1000
                             );
 
                             timeout += beatValue * 1000;
                             totalBeats += beatValue;
+                            wholeNotes += 1 / thisBeat;
                         }
 
                         if (!tur.singer.suppressOutput) {
-                            tur.doWait(totalBeats - beatValue);
+                            tur.doWait(
+                                noteStartSeconds(
+                                    tur,
+                                    wholeNotes - 1 / last(beatValues),
+                                    totalBeats - beatValue
+                                )
+                            );
                         }
                     } else {
                         tur.doWait(0);
@@ -1273,12 +1297,18 @@ function setupRhythmBlockPaletteBlocks(activity) {
                         blk,
                         turtle,
                         __callback,
-                        i * beatValue * 1000
+                        noteStartSeconds(tur, i / (noteBeatValue * arg0), i * beatValue) * 1000
                     );
                 }
 
                 if (!tur.singer.suppressOutput) {
-                    tur.doWait((arg0 - 1) * beatValue);
+                    tur.doWait(
+                        noteStartSeconds(
+                            tur,
+                            (arg0 - 1) / (noteBeatValue * arg0),
+                            (arg0 - 1) * beatValue
+                        )
+                    );
                 }
             }
         }

@@ -163,6 +163,26 @@ var __MB_methodArgConstraints = {
             }
         }
     ],
+    setGradualBPM: [
+        {
+            type: "number",
+            constraints: {
+                integer: false
+            }
+        },
+        {
+            type: "number",
+            constraints: {
+                integer: false
+            }
+        },
+        {
+            type: "number",
+            constraints: {
+                integer: false
+            }
+        }
+    ],
     setMasterBPM: [
         {
             type: "number",

@@ -68,6 +68,7 @@ rest                        : playRest()
     // Meter
 set meter                   : setMeter(beatCount, noteValue)
 set mouse beats per minute  : setBPM(bpm, beatValue)
+change tempo to             : setGradualBPM(bpm, beatValue, noteValue)
 set master beats per minute : setMasterBPM(bpm, beatValue)
 action on every note        : onEveryNoteDo(actionName)
 action on every beat        : onEveryBeatDo(actionName)

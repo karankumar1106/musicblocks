@@ -7728,3 +7728,257 @@ describe("processNote rest stripping keeps parallel note arrays aligned", () => 
         expect(turtleMock.singer.noteBeatValues[blk]).toEqual([4]);
     });
 });
+
+describe("processNote — gradual tempo change", () => {
+    const setupMeterActions = require("../turtleactions/MeterActions");
+    const { rationalSum } = require("../utils/utils-logic");
+    const { getMeasurePosition } = require("../utils/musicutils-rhythm");
+    let saved;
+    let turtleMock;
+    let activityMock;
+    let singer;
+
+    // Seconds a change from one tempo to another takes over some whole notes.
+    const changeSeconds = (from, to, wholeNotes) =>
+        (240 * wholeNotes * Math.log(to / from)) / (to - from);
+
+    const seed = blk => {
+        singer.notePitches[blk] = ["C"];
+        singer.noteOctaves[blk] = [4];
+        singer.noteCents[blk] = [0];
+        singer.noteHertz[blk] = [0];
+        singer.oscList[blk] = [];
+        singer.noteBeat[blk] = 1;
+        singer.noteBeatValues[blk] = [4];
+        singer.noteDrums[blk] = [];
+        singer.embeddedGraphics[blk] = [];
+        activityMock.blocks.blockList[blk] = { name: "newnote", connections: [] };
+    };
+
+    // Plays a note as an outermost note and returns the seconds it moved the clock on.
+    const play = (value, { blk = "note", isOsc = false } = {}) => {
+        seed(blk);
+        singer.inNoteBlock = [blk];
+        const before = singer.turtleTime;
+        Singer.processNote(activityMock, value, isOsc, blk, 0, jest.fn());
+        singer.inNoteBlock = [];
+        return singer.turtleTime - before;
+    };
+
+    const change = (bpm, wholeNotes, beatValue = 1 / 4) =>
+        Singer.MeterActions.setGradualBPM(bpm, beatValue, wholeNotes, 0, "ramp");
+
+    const newMouse = () => {
+        turtleMock.singer = new Singer(turtleMock);
+        singer = turtleMock.singer;
+        singer.instrumentNames = ["piano"];
+        singer.bpm = [120];
+        singer.drift = 1;
+    };
+
+    beforeEach(() => {
+        jest.useFakeTimers();
+        saved = {
+            Singer: global.Singer,
+            getNote: global.getNote,
+            rationalSum: global.rationalSum,
+            getMeasurePosition: global.getMeasurePosition,
+            clampNumber: global.clampNumber,
+            TONEBPM: global.TONEBPM,
+            MeterActions: Singer.MeterActions
+        };
+        global.Singer = Singer;
+        global.getNote = jest.fn((p, oct) => [p, oct || 4]);
+        global.rationalSum = rationalSum;
+        global.getMeasurePosition = getMeasurePosition;
+        global.clampNumber = require("../utils/utils-logic").clampNumber;
+        global.TONEBPM = 240;
+
+        turtleMock = createTurtleMock();
+        activityMock = createActivityMock(turtleMock);
+        activityMock.stage = { update: jest.fn() };
+        activityMock.errorMsg = jest.fn();
+        activityMock.logo.specialArgs = [];
+        activityMock.logo.dispatchTurtleSignals = jest.fn();
+        activityMock.logo.synth.getFrequency = jest.fn(() => 261.63);
+        activityMock.logo.synth.getCustomFrequency = jest.fn(() => 261.63);
+        activityMock.logo.synth.start = jest.fn();
+        activityMock.logo.notation = {
+            notationTempo: jest.fn(),
+            notationMarkup: jest.fn(),
+            notationInsertTie: jest.fn(),
+            notationRemoveTie: jest.fn()
+        };
+        turtleMock.doWait = jest.fn();
+        turtleMock.blink = jest.fn();
+        newMouse();
+        setupMeterActions(activityMock);
+    });
+
+    afterEach(() => {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+        const { MeterActions, ...globals } = saved;
+        Singer.MeterActions = MeterActions;
+        Object.assign(global, globals);
+    });
+
+    test.each([
+        [120, 60],
+        [60, 180]
+    ])("goes from %i to %i little by little, then stays there", (from, to) => {
+        singer.bpm = [from];
+        change(to, 1);
+        const lengths = [4, 4, 4, 4].map(value => play(value));
+
+        const steps = lengths.slice(1).map((seconds, i) => Math.sign(seconds - lengths[i]));
+        expect(steps).toEqual(Array(3).fill(to < from ? 1 : -1));
+        expect(lengths.reduce((a, b) => a + b)).toBeCloseTo(changeSeconds(from, to, 1), 9);
+        expect(play(4)).toBeCloseTo(60 / to, 9);
+        expect(play(1)).toBeCloseTo(240 / to, 9);
+        expect(Singer.MeterActions.getBPM(0)).toBe(to);
+    });
+
+    test("mice playing different rhythms stay together", () => {
+        const total = values => {
+            newMouse();
+            change(60, 1);
+            return values.reduce((sum, value) => sum + play(value), 0);
+        };
+        const whole = total([1]);
+        expect(whole).toBeCloseTo(changeSeconds(120, 60, 1), 9);
+        expect(total([4, 4, 2])).toBeCloseTo(whole, 9);
+        expect(total(Array(12).fill(12))).toBeCloseTo(whole, 9);
+        expect(total([8, 8 / 3, 4, 16, 16, 8])).toBeCloseTo(whole, 9);
+    });
+
+    test("a note longer than the change plays its last part at the new tempo", () => {
+        change(60, 1 / 4);
+        expect(play(1)).toBeCloseTo(changeSeconds(120, 60, 1 / 4) + 3, 9);
+    });
+
+    test("counts the tempo to reach in its beat value", () => {
+        change(60, 1, 1 / 8); // 30 quarter notes per minute
+        play(1);
+        expect(play(4)).toBeCloseTo(2, 9);
+    });
+
+    test("gives the tempo reached between notes", () => {
+        change(60, 1);
+        expect(Singer.MeterActions.getBPM(0)).toBe(120);
+        play(2);
+        expect(Singer.MeterActions.getBPM(0)).toBeCloseTo(90, 9);
+    });
+
+    test("a second change starts from the tempo the first one reached", () => {
+        change(60, 1);
+        play(2);
+        change(180, 1);
+        expect(play(1)).toBeCloseTo(changeSeconds(90, 180, 1), 9);
+    });
+
+    test("another tempo ends the change", () => {
+        change(60, 1);
+        play(4);
+        Singer.MeterActions.setBPM(120, 1 / 4, 0, "bpm");
+        expect(play(4)).toBeCloseTo(0.5, 9);
+        expect(play(4)).toBeCloseTo(0.5, 9);
+    });
+
+    test("a tempo clamp takes over only for the notes inside it", () => {
+        change(60, 1);
+        play(4);
+        singer.bpm.push(240);
+        expect(play(4)).toBeCloseTo(0.25, 9);
+        singer.bpm.pop();
+        expect(play(2)).toBeCloseTo(changeSeconds(90, 60, 1 / 2), 9);
+    });
+
+    test("a tempo set on its stack entry, as the Tempo widget does, ends the change", () => {
+        change(60, 1);
+        play(4);
+        singer.bpm[singer.bpm.length - 1] = 240;
+        expect(play(4)).toBeCloseTo(0.25, 9);
+        expect(play(4)).toBeCloseTo(0.25, 9);
+    });
+
+    test("tied notes last as long as one note", () => {
+        change(60, 1);
+        singer.tie = true;
+        expect(play(4, { blk: "note1" })).toBe(0);
+        expect(play(4, { blk: "note2" })).toBeCloseTo(changeSeconds(120, 90, 1 / 2), 9);
+        singer.tie = false;
+        expect(play(2)).toBeCloseTo(changeSeconds(90, 60, 1 / 2), 9);
+    });
+
+    test("swung pairs last as long as even ones", () => {
+        change(60, 1);
+        singer.swing = [24];
+        singer.swingTarget = [8];
+        singer.swingCarryOver = 0;
+        const lengths = Array.from({ length: 8 }, () => play(8));
+        expect(lengths[0]).toBeGreaterThan(lengths[1]);
+        expect(lengths.reduce((a, b) => a + b)).toBeCloseTo(changeSeconds(120, 60, 1), 9);
+    });
+
+    test("notes inside a Note fill it", () => {
+        change(60, 1);
+        ["outer", "inner1", "inner2"].forEach(seed);
+        for (const blk of ["inner1", "inner2"]) {
+            singer.inNoteBlock = ["outer", blk];
+            Singer.processNote(activityMock, 4, false, blk, 0, jest.fn());
+        }
+        const inner = singer.nestedNoteTime[1];
+        seed("outer");
+        expect(play(2, { blk: "outer" })).toBeCloseTo(inner, 9);
+        expect(inner).toBeCloseTo(changeSeconds(120, 90, 1 / 2), 9);
+    });
+
+    test("a Milliseconds note keeps its time", () => {
+        change(60, 1);
+        play(4);
+        expect(play(500, { isOsc: true })).toBeCloseTo(0.5, 9);
+    });
+
+    test("counting notes does not move the change on or start one", () => {
+        change(60, 1);
+        const notesPlayed = singer.notesPlayed;
+        singer.justCounting.push(true);
+        play(1);
+        change(200, 1);
+        singer.justCounting.pop();
+        singer.notesPlayed = notesPlayed;
+
+        expect(singer.bpm).toEqual([120, 120]);
+        expect(play(1)).toBeCloseTo(changeSeconds(120, 60, 1), 9);
+    });
+
+    test("notates the direction once, and the new tempo at the first note that has it", () => {
+        const { notationMarkup, notationTempo } = activityMock.logo.notation;
+        change(60, 1 / 3, 1 / 8);
+        [12, 12, 12].forEach(value => play(value));
+        expect(notationTempo).not.toHaveBeenCalled();
+        play(4);
+        play(4);
+        expect(notationTempo.mock.calls).toEqual([[0, 60, 1 / 8]]);
+        change(200, 1);
+        expect(notationMarkup.mock.calls).toEqual([
+            [0, "rit."],
+            [0, "accel."]
+        ]);
+    });
+
+    test("writes each note to MIDI at the tempo that gives its length", () => {
+        activityMock.logo.runningMIDI = true;
+        activityMock.logo.notationMIDI = jest.fn();
+        activityMock.logo.updateNotation = jest.fn();
+        change(60, 1);
+        const lengths = [4, 4, 2, 4].map(value => play(value));
+        const calls = activityMock.logo.notationMIDI.mock.calls;
+        expect(calls).toHaveLength(4);
+        calls.forEach(([, , duration, , bpm], i) => {
+            expect(240 / duration / bpm).toBeCloseTo(lengths[i], 6);
+        });
+        expect(calls[3][4]).toBe(60);
+    });
+});
